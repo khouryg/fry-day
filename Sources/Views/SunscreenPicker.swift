@@ -3,10 +3,9 @@ import SwiftUI
 struct SunscreenPicker: View {
     @Binding var selection: SunscreenLevel
     @Environment(\.dismiss) var dismiss
-    @Environment(\.colorScheme) var colorScheme
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             List {
                 ForEach(SunscreenLevel.allCases, id: \.self) { level in
                     Button(action: {
@@ -32,7 +31,11 @@ struct SunscreenPicker: View {
                 }
             }
             .navigationTitle("Sunscreen")
-            .navigationBarItems(trailing: Button("Done") { dismiss() })
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .preferredColorScheme(.dark)
         }
         .presentationBackground(Color(UIColor.systemBackground).opacity(0.99))

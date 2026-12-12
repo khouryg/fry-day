@@ -42,5 +42,21 @@ final class HealthExportTests: XCTestCase {
         value = session(); value.segments = []
         XCTAssertNil(HealthManager.vitaminDSample(for: value))
     }
+    func testAgeUsesComponentsCalendarAndRejectsOutOfRangeDates() {
+        let gregorian = Calendar(identifier: .gregorian)
+        let reference = gregorian.date(from: DateComponents(year: 2026, month: 9, day: 25))!
+        var dob = DateComponents(calendar: gregorian, year: 1990, month: 6, day: 15)
+        XCTAssertEqual(HealthManager.age(from: dob, now: reference), 36)
+
+        // Nil calendar falls back to Gregorian (matching HealthKit DOB convention).
+        dob.calendar = nil
+        XCTAssertEqual(HealthManager.age(from: dob, now: reference), 36)
+
+        // Future birth date or implausible >120 year age returns nil.
+        let future = DateComponents(calendar: gregorian, year: 2030, month: 1, day: 1)
+        XCTAssertNil(HealthManager.age(from: future, now: reference))
+        let ancient = DateComponents(calendar: gregorian, year: 1850, month: 1, day: 1)
+        XCTAssertNil(HealthManager.age(from: ancient, now: reference))
+    }
 }
 #endif

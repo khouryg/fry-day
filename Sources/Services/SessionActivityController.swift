@@ -5,7 +5,12 @@ import UserNotifications
 @MainActor
 final class SessionActivityController {
     private var work: Task<Void, Never>?
-    private(set) var status: String?
+    private(set) var status: String? {
+        didSet {
+            if oldValue != status { onStatusChange?(status) }
+        }
+    }
+    var onStatusChange: ((String?) -> Void)?
 
     func synchronize(session: ExposureSession?, uv: Double?, updatedAt: Date?, allowStart: Bool) {
         // Serialize lifecycle operations so a slow update cannot resurrect an ended activity.
@@ -18,11 +23,21 @@ final class SessionActivityController {
                 state.endedAt = Date()
                 await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
             }
-            guard let session = running else { return }
+            guard let session = running else {
+                status = nil
+                return
+            }
             let state = SunSessionAttributes.ContentState(reminderDate: session.reminderDate, uv: uv, weatherUpdatedAt: updatedAt, endedAt: nil)
             let content = ActivityContent(state: state, staleDate: updatedAt?.addingTimeInterval(900) ?? Date())
-            if let existing = Activity<SunSessionAttributes>.activities.first(where: { $0.attributes.sessionID == session.id }) {
+            let matching = Activity<SunSessionAttributes>.activities.filter { $0.attributes.sessionID == session.id }
+            if let existing = matching.first {
                 await existing.update(content)
+                for duplicate in matching.dropFirst() {
+                    var endedState = duplicate.content.state
+                    endedState.endedAt = Date()
+                    await duplicate.end(ActivityContent(state: endedState, staleDate: nil), dismissalPolicy: .immediate)
+                }
+                status = nil
             } else if allowStart {
                 guard ActivityAuthorizationInfo().areActivitiesEnabled else {
                     status = "Live Activities are disabled. Enable them in Settings to see the session on your Lock Screen."

@@ -14,8 +14,10 @@ actor WidgetForecastLoader {
     func forecast() async -> WeatherSnapshot? {
         if let inflight { return await inflight.value }
         guard let previous = cached() else { return nil }
-        let status = CLLocationManager().authorizationStatus
+        // CoreLocation authorization queries belong on the main thread.
+        let status = await MainActor.run { CLLocationManager().authorizationStatus }
         guard status == .authorizedAlways || status == .authorizedWhenInUse else { return previous }
+        if let inflight { return await inflight.value }
         let attempt = defaults?.object(forKey: "widgetWeatherLastAttempt") as? Date
         guard ForecastRefreshPolicy.shouldRefresh(now: Date(), updatedAt: previous.updatedAt, lastAttempt: attempt) else { return previous }
         defaults?.set(Date(), forKey: "widgetWeatherLastAttempt")

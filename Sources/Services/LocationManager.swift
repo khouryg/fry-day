@@ -2,12 +2,14 @@ import Foundation
 import CoreLocation
 import UIKit
 
+@MainActor
 final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var location: CLLocation?
     @Published private(set) var authorizationStatus: CLAuthorizationStatus = .notDetermined
     @Published private(set) var locationName = ""
     private let manager = CLLocationManager()
     private let geocoder = CLGeocoder()
+    private let shared = UserDefaults(suiteName: "group.com.khouryg.fryday")
     private var lastGeocoded: CLLocation?
     private var geocodingLocation: CLLocation?
     private var geocodeGeneration = UUID()
@@ -20,7 +22,9 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyKilometer
         manager.distanceFilter = 1000
+        authorizationStatus = manager.authorizationStatus
     }
+
     func requestPermission() {
         wantsUpdates = true
         authorizationStatus = manager.authorizationStatus
@@ -30,11 +34,13 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         default: break
         }
     }
+
     private func startIfNeeded() {
         guard wantsUpdates, !isUpdating else { return }
         isUpdating = true
         manager.startUpdatingLocation()
     }
+
     func stopUpdatingLocation() {
         wantsUpdates = false
         isUpdating = false
@@ -43,20 +49,36 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         geocodingLocation = nil
         geocoder.cancelGeocode()
     }
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        authorizationStatus = manager.authorizationStatus
-        if authorizationStatus == .authorizedAlways || authorizationStatus == .authorizedWhenInUse {
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        Task { @MainActor [weak self] in
+            self?.handleAuthorizationChange(status)
+        }
+    }
+
+    private func handleAuthorizationChange(_ status: CLAuthorizationStatus) {
+        authorizationStatus = status
+        if status == .authorizedAlways || status == .authorizedWhenInUse {
             startIfNeeded()
         } else {
             isUpdating = false
             manager.stopUpdatingLocation()
             location = nil
             locationName = ""
+            shared?.removeObject(forKey: "locationName")
         }
     }
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard wantsUpdates, let value = locations.last, value.horizontalAccuracy >= 0,
-              abs(value.timestamp.timeIntervalSinceNow) < 300 else { return }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        Task { @MainActor [weak self] in
+            self?.handleLocations(locations)
+        }
+    }
+
+    private func handleLocations(_ locations: [CLLocation]) {
+        guard wantsUpdates,
+              let value = locations.last(where: { $0.horizontalAccuracy >= 0 && abs($0.timestamp.timeIntervalSinceNow) < 300 }) else { return }
         location = value
         if lastGeocoded.map({ $0.distance(from: value) < 1000 }) == true { return }
         guard Date() >= geocodeRetryAfter else { return }
@@ -66,7 +88,7 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         let generation = UUID()
         geocodeGeneration = generation
         geocoder.reverseGeocodeLocation(value) { [weak self] places, error in
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 guard let self, self.wantsUpdates, self.geocodeGeneration == generation else { return }
                 self.geocodingLocation = nil
                 guard error == nil else {
@@ -74,12 +96,22 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
                     return
                 }
                 self.lastGeocoded = value
-                self.locationName = places?.first?.locality ?? ""
-                UserDefaults(suiteName: "group.com.khouryg.fryday")?.set(self.locationName, forKey: "locationName")
+                let place = places?.first
+                self.locationName = place?.locality
+                    ?? place?.subLocality
+                    ?? place?.subAdministrativeArea
+                    ?? place?.administrativeArea
+                    ?? place?.areasOfInterest?.first
+                    ?? place?.ocean
+                    ?? place?.name
+                    ?? ""
+                self.shared?.set(self.locationName, forKey: "locationName")
             }
         }
     }
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { }
+
     func openSettings() {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }

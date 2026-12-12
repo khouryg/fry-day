@@ -14,9 +14,18 @@ struct ExposureSettings: Codable, Equatable {
             * sunscreen.uvTransmissionFactor * skin.vitaminDFactor * ageFactor
     }
 
+    // Inherited current-UV model. Do not include future low-UV/nighttime hours
+    // or multiply by sunscreen protection when displaying this duration.
+    func estimatedBurnDuration(uv: Double) -> TimeInterval? {
+        guard uv.isFinite, uv > 0 else { return nil }
+        let seconds = 1 / medPerSecond(uv: uv)
+        return seconds.isFinite ? seconds : nil
+    }
+
     func medPerSecond(uv: Double) -> Double {
+        guard uv.isFinite, uv > 0 else { return 0 }
         let minutes: [Double] = [150, 250, 425, 600, 850, 1100]
-        return max(0, uv) / (minutes[skin.rawValue - 1] * 60)
+        return uv / (minutes[skin.rawValue - 1] * 60)
     }
 }
 
@@ -54,14 +63,71 @@ struct ExposureSession: Codable, Identifiable, Equatable {
         let elapsed = totals(until: now)
         guard elapsed.coveredSeconds >= max(0, now.timeIntervalSince(start)) - 1 else { return now }
         if elapsed.med >= 1 { return now }
-        guard totals(until: horizon).med >= 1 else { return nil }
-        var low = now
-        var high = horizon
-        while high.timeIntervalSince(low) > 1 {
-            let middle = low.addingTimeInterval(high.timeIntervalSince(low) / 2)
-            if totals(until: middle).med >= 1 { high = middle } else { low = middle }
+
+        var med = elapsed.med
+        for index in segments.indices {
+            let segment = segments[index]
+            let samples = segment.forecast
+            guard samples.count >= 2, let first = samples.first, let last = samples.last else { continue }
+            let nextSegmentStart = index + 1 < segments.count ? segments[index + 1].start : horizon
+            let segStart = max(now, start, segment.start, first.date)
+            let segStop = min(horizon, nextSegmentStart, last.date)
+            guard segStop > segStart else { continue }
+
+            let medPerUVSecond = segment.settings.medPerSecond(uv: 1)
+            guard medPerUVSecond > 0 else { continue }
+
+            for sampleIndex in 0..<(samples.count - 1) {
+                let s0 = samples[sampleIndex], s1 = samples[sampleIndex + 1]
+                if s1.date <= segStart { continue }
+                if s0.date >= segStop { break }
+                let sampleSpan = s1.date.timeIntervalSince(s0.date)
+                guard sampleSpan > 0, sampleSpan <= 3700, s0.uv.isFinite, s1.uv.isFinite else { continue }
+                let t0 = max(segStart, s0.date)
+                let t1 = min(segStop, s1.date)
+                let length = t1.timeIntervalSince(t0)
+                guard length > 0 else { continue }
+
+                let uvA = max(0, s0.uv)
+                let uvB = max(0, s1.uv)
+                let u0 = uvA + (uvB - uvA) * t0.timeIntervalSince(s0.date) / sampleSpan
+                let u1 = uvA + (uvB - uvA) * t1.timeIntervalSince(s0.date) / sampleSpan
+                let intervalMed = medPerUVSecond * ((u0 + u1) / 2) * length
+
+                if med + intervalMed >= 1 {
+                    let targetUVSeconds = max(0, (1 - med) / medPerUVSecond)
+                    let slope = (u1 - u0) / length
+                    let discriminant = max(0, u0 * u0 + 2 * slope * targetUVSeconds)
+                    let denominator = u0 + sqrt(discriminant)
+                    let dt = denominator > 0 ? min(length, max(0, (2 * targetUVSeconds) / denominator)) : length
+                    return t0.addingTimeInterval(dt)
+                }
+                med += intervalMed
+            }
         }
-        return high
+        return nil
+    }
+
+    mutating func trimClosedSegments() {
+        guard segments.count > 1 else { return }
+        for index in 0..<(segments.count - 1) {
+            let segStart = max(start, segments[index].start)
+            let segEnd = max(segStart, segments[index + 1].start)
+            segments[index].forecast = UVSample.trimmed(segments[index].forecast, from: segStart, to: segEnd)
+        }
+    }
+
+    mutating func trimAllSegments(until finish: Date) {
+        for index in segments.indices {
+            let segStart = max(start, segments[index].start)
+            let nextStart = index + 1 < segments.count ? segments[index + 1].start : finish
+            let segEnd = min(finish, nextStart)
+            if segEnd > segStart {
+                segments[index].forecast = UVSample.trimmed(segments[index].forecast, from: segStart, to: segEnd)
+            } else {
+                segments[index].forecast = []
+            }
+        }
     }
 
     func totals(until requestedEnd: Date, since requestedStart: Date? = nil) -> ExposureTotals {
@@ -77,7 +143,7 @@ struct ExposureSession: Codable, Identifiable, Equatable {
             let stop = min(finish, next, last.date)
             // Integrate within forecast coverage only. Never extrapolate a stale rate.
             while cursor < stop {
-                let boundary = segment.forecast.first(where: { $0.date > cursor })?.date ?? stop
+                let boundary = UVSample.nextBoundary(after: cursor, in: segment.forecast) ?? stop
                 let stepEnd = min(stop, cursor.addingTimeInterval(60), boundary)
                 if let a = Self.uv(at: cursor, in: segment.forecast),
                    let b = Self.uv(at: stepEnd, in: segment.forecast) {
@@ -103,7 +169,9 @@ struct SessionArchive: Codable {
 
     mutating func complete(at date: Date) {
         guard var session = active else { return }
-        session.end = max(session.start, min(date, session.end ?? date))
+        let finalEnd = max(session.start, min(date, session.end ?? date))
+        session.end = finalEnd
+        session.trimAllSegments(until: finalEnd)
         completed.removeAll { $0.id == session.id }
         completed.append(session)
         active = nil

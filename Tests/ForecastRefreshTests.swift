@@ -41,4 +41,40 @@ final class ForecastRefreshTests: XCTestCase {
         XCTAssertEqual(dates[1].timeIntervalSince(dates[0]), 900)
         XCTAssertEqual(dates.last?.timeIntervalSince(start), 86400)
     }
+    func testWidgetRefreshRecoversFromBackwardClockJump() {
+        let future = start.addingTimeInterval(7200)
+        XCTAssertTrue(ForecastRefreshPolicy.shouldRefresh(now: start, updatedAt: future, lastAttempt: future))
+    }
+    func testWeatherClientDecodeInterpolatesCloudsAndPreservesGaps() throws {
+        let t0 = start.timeIntervalSince1970
+        let json = """
+        {
+          "hourly": {
+            "time": [\(t0), \(t0 + 3600), \(t0 + 7200), \(t0 + 10800)],
+            "uv_index": [-1.0, 6.0, null, 8.0],
+            "cloud_cover": [20.0, 60.0, 80.0, 120.0]
+          },
+          "daily": {
+            "uv_index_max": [8.5, 7.0],
+            "sunrise": [\(t0 - 7200), \(t0 + 79200)],
+            "sunset": [\(t0 + 28800), \(t0 + 115200)]
+          }
+        }
+        """
+        let snapshot = try WeatherClient.decode(data: Data(json.utf8), latitude: 37.7, longitude: -122.4, altitude: 150, now: start.addingTimeInterval(1800))
+        XCTAssertEqual(snapshot.samples.count, 3)
+        XCTAssertEqual(UVSample.value(at: start, in: snapshot.samples), 0)
+        XCTAssertEqual(try XCTUnwrap(UVSample.value(at: start.addingTimeInterval(1800), in: snapshot.samples)), 3, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(UVSample.value(at: start.addingTimeInterval(3600), in: snapshot.samples)), 6, accuracy: 0.001)
+        XCTAssertNil(UVSample.value(at: start.addingTimeInterval(5400), in: snapshot.samples))
+        XCTAssertEqual(try XCTUnwrap(snapshot.cloudCover(at: start.addingTimeInterval(1800))), 40, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(snapshot.cloudCover(at: start.addingTimeInterval(10800))), 100, accuracy: 0.001)
+        XCTAssertNil(snapshot.cloudCover(at: start.addingTimeInterval(25 * 3600)))
+    }
+    func testMoonPhaseReturnsValidSymbolsAcrossCycle() {
+        for day in 0..<30 {
+            let icon = MoonPhase.iconName(at: start.addingTimeInterval(Double(day) * 86400))
+            XCTAssertTrue(icon.hasPrefix("moonphase."))
+        }
+    }
 }

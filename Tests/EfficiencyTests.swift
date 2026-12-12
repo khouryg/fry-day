@@ -110,4 +110,25 @@ final class EfficiencyTests: XCTestCase {
         policy.began(at: start); policy.failed(at: start)
         XCTAssertTrue(policy.shouldFetch(now: start, updatedAt: nil, nearby: true, hasCoverage: false, isTracking: true, force: true))
     }
+    func testRevisionBasedAccumulatorMatchesFullCalculationAndInvalidatesOnRevision() {
+        var value = session()
+        var cache = ExposureTotalsAccumulator()
+        let firstEnd = start.addingTimeInterval(3600 + 31)
+        assertSame(cache.totals(for: value, until: firstEnd, revision: 1), value.totals(until: firstEnd))
+        let nextEnd = firstEnd.addingTimeInterval(1)
+        assertSame(cache.totals(for: value, until: nextEnd, revision: 1), value.totals(until: nextEnd))
+        XCTAssertEqual(cache.evaluatedSteps, 1)
+
+        var heavier = ExposureSettings(); heavier.clothing = .heavy
+        value.segments.append(ExposureSegment(start: start.addingTimeInterval(1800), settings: heavier, forecast: value.segments[0].forecast))
+        assertSame(cache.totals(for: value, until: nextEnd, revision: 2), value.totals(until: nextEnd))
+    }
+    func testForegroundRefreshPolicyRecoversFromBackwardClockJump() {
+        var policy = ForegroundRefreshPolicy()
+        policy.began(at: start.addingTimeInterval(3600))
+        policy.failed(at: start.addingTimeInterval(3600))
+        // Clock jumped backward by an hour so lastAttempt and retryAfter lie far in the future.
+        XCTAssertTrue(policy.shouldFetch(now: start, updatedAt: start.addingTimeInterval(3600),
+            nearby: true, hasCoverage: true, isTracking: false))
+    }
 }

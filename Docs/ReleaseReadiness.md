@@ -1,6 +1,6 @@
 # Release readiness
 
-Build 6 is being prepared for App Review with the restored estimated burn-limit display. Build 5 remains available in TestFlight. These checks do not guarantee App Review approval.
+Build 7 contains the current-UV burn-limit correction, is installed on the owner’s iPhone, and is Testing in Fry Day Internal. Build 6 received an App Review information request requiring a physical-device demonstration and additional notes. These checks do not guarantee App Review approval.
 
 - [x] Registered app and widget identifiers plus App Group under team `5G2JU987CA`; signed archive succeeded September 20, 2026. App and widget both verified as 1.0.0 (3).
 - [x] Installed the approved frying-pan/sun-egg icon as an opaque 1024 × 1024 asset.
@@ -43,3 +43,24 @@ See [submission copy](AppStoreSubmission.md), [TestFlight workflow](TestFlightRe
 - Privacy label published with the owner’s explicit accuracy/compliance agreement: precise location for app functionality, not linked to identity, no tracking.
 - EU trader declaration is account-wide and deferred because this release is U.S.-only.
 - Keep manual release after approval.
+
+## App Review submitted — September 20, 2026, 9:12 PM PDT
+
+Version 1.0.0 (6), build `8c626f5b-fe26-47b1-930e-82852bc8d0ef`, completed processing and is Testing in Fry Day Internal with the owner as sole tester. Added the required 2064 × 2752 iPad screenshot, captured from the verified simulator build using the public test location Sydney. Apple confirmed “1 Item Submitted.” Submission ID: `afcb8e96-78f3-485d-ab52-3f3a8e9b6cba`. Manual release remains enabled; submission is not approval or public availability.
+
+## Build 7 preparation — September 25, 2026
+
+- Burn-limit card restored to the inherited current-UV calculation; notification forecasting remains separate.
+- All 45 iOS simulator tests passed on iPhone 17 Pro / iOS 26.5. Signed Release archive succeeded; app and widget verified as 1.0.0 (7), including signatures, identifiers, App Group, Health entitlement, privacy manifests, and icon.
+- Direct installation on the paired iPhone succeeded and the installed build number was verified as 7. Automatic launch was blocked because the phone was locked; functional device checks are not established by installation.
+- Apple completed processing for build `5b9612f5-9af3-454f-b92b-9c1fdea14ba7`; testing notes saved and Fry Day Internal shows 1.0.0 (7) as Testing with the owner as its sole tester. Public App Review submission was not changed.
+
+## Build 8 preparation — December 12, 2026
+
+- Resolved all 35 codebase-review findings across models, services, UI, WidgetKit/Live Activity, LaunchScreen (`FRY DAY`), tests, and documentation; restored `Tests/HealthExportTests.swift` and added regression tests.
+- All 47 macOS Swift package tests passed (`swift test`); `FryDay`, `FryDayWidget`, and `FryDayTests` compiled cleanly with 0 warnings (iOS Simulator host execution blocked by `DTServiceHubClient` in headless terminal—run `⌘U` in Xcode to execute the 13 iOS-hosted tests).
+- Regenerated `FryDay.xcodeproj` from `project.yml` at `1.0.0 (8)` and built signed Release archive `/tmp/FryDay-1.0.0-8.xcarchive` with 0 warnings. Verified matching `1.0.0 (8)` versions, `com.khouryg.fryday` / `.widget` identifiers, `group.com.khouryg.fryday` App Group, HealthKit entitlement, both `PrivacyInfo.xcprivacy` manifests, `FryDayIcon`, and compiled `LaunchScreen.storyboardc` (`FRY DAY`).
+- Uploaded Build `1.0.0 (8)` to App Store Connect (`method=app-store-connect`, `destination=upload`, `manageAppVersionAndBuildNumber=false`); upload succeeded and Apple reported the package is processing. (Upload completion does not establish processing completion, TestFlight availability, or physical-device validation.)
+- Updated [AppStoreSubmission.md](AppStoreSubmission.md), [AppReviewInformationResponse.md](AppReviewInformationResponse.md), and created [MarketingKit.md](MarketingKit.md).
+- Re-captured and rendered Build `1.0.0 (8)` App Store screenshots (`Docs/AppStoreScreenshots/01-home.png`, `02-live-activity.png`, `03-history.png` at `1284 × 2778` opaque RGB PNG; `ipad-13-home.jpg` at `2064 × 2752` opaque RGB JPEG), replacing the stale Build 3 home and buggy Build 6 iPad captures.
+- Pending before App Review submission: verify processing completes in App Store Connect and assign Build `1.0.0 (8)` to `Fry Day Internal` (with TestFlight notes from `MarketingKit.md`), run physical-device checks + record the 90-second real-iPhone screen recording for Apple's Guideline 2.1 request, upload the refreshed Build 8 screenshots to App Store Connect, merge updated docs (`README.md`, `METHODOLOGY.md`, `PRIVACY.md`) into `main`, update App Store Connect listing copy/keywords, and submit Build `1.0.0 (8)` + completed Guideline 2.1 reply in App Store Connect.
