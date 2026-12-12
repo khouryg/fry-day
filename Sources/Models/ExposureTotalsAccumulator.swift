@@ -8,15 +8,23 @@ struct ExposureTotalsAccumulator {
         var totals = ExposureTotals()
     }
     private var previousSession: ExposureSession?
+    private var previousRevision: Int?
     private var previousSince: Date?
     private var previousEnd = Date.distantPast
     private var progress: [Int: Progress] = [:]
     private(set) var evaluatedSteps = 0
 
-    mutating func totals(for session: ExposureSession, until end: Date, since: Date? = nil) -> ExposureTotals {
-        if session != previousSession || since != previousSince || end < previousEnd {
+    mutating func totals(for session: ExposureSession, until end: Date, since: Date? = nil, revision: Int? = nil) -> ExposureTotals {
+        let sessionChanged: Bool
+        if let revision {
+            sessionChanged = revision != previousRevision
+        } else {
+            sessionChanged = previousRevision != nil || session != previousSession
+        }
+        if sessionChanged || since != previousSince || end < previousEnd {
             progress = [:]
-            previousSession = session
+            previousRevision = revision
+            previousSession = revision == nil ? session : nil
             previousSince = since
         }
         previousEnd = end
@@ -33,7 +41,7 @@ struct ExposureTotalsAccumulator {
             var state = progress[index] ?? Progress(cursor: max(begin, segment.start, first.date))
             var partial = ExposureTotals()
             while state.cursor < min(stop, finish) {
-                let boundary = segment.forecast.first(where: { $0.date > state.cursor })?.date ?? stop
+                let boundary = UVSample.nextBoundary(after: state.cursor, in: segment.forecast) ?? stop
                 let fullStepEnd = min(stop, state.cursor.addingTimeInterval(60), boundary)
                 let stepEnd = min(finish, fullStepEnd)
                 let delta = Self.integrate(segment, from: state.cursor, to: stepEnd)

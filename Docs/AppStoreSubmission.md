@@ -2,36 +2,40 @@
 
 ## Identity
 
-- App Store name: Fry Day: Sun & UV Timer
-- Installed app name: Fry Day
-- Subtitle: UV forecast & session timer
+- App Store name (23/30 chars): `Fry Day: Sun & UV Timer`
+- Installed app name: `Fry Day`
+- Subtitle (27/30 chars, ASO-optimized): `Local UV Forecast & Tracker` (previously saved: `UV forecast & session timer`)
+- Promotional text (163/170 chars): `See local UV forecasts, follow your outdoor timer from the Lock Screen, and save modeled vitamin D estimates locally or to Apple Health—free, private, and ad-free.`
 - Primary language: English (U.S.)
 - Primary category: Weather
 - Secondary category: Health & Fitness
 - Price: Free; no ads, purchases, subscriptions, or accounts.
 - Bundle: `com.khouryg.fryday`; widget: `com.khouryg.fryday.widget`.
 - App Group: `group.com.khouryg.fryday`; development team: `5G2JU987CA`.
-- Copyright: 2026 George Khoury
+- Copyright: `2026 George Khoury`
 
 ## Description
 
-Keep track of your time in the sun with Fry Day.
+Keep track of your time in the sun with Fry Day—a simple, free UV forecast and outdoor session timer built for iPhone.
 
-See your local UV forecast, start an outdoor session, and keep its timer visible on your Lock Screen or Dynamic Island. The Live Activity starts automatically with your session.
+Check your local UV Index at a glance, start a session with a single tap, and follow your elapsed timer right from your Lock Screen, Dynamic Island, or Home Screen widgets. No accounts, no subscriptions, no ads, and no tracking.
 
-• Local UV forecasts with Home Screen widgets
-• Automatic Live Activities with an elapsed timer and End control
-• Best-effort exposure warnings based on your session and changing UV forecasts
-• Saved sessions with editable end times
-• Vitamin D estimates using your selected clothing, sunscreen, skin type, and optional age
-• Optional Apple Health export of session estimates and import of available age and skin type
-• Local session history, without accounts, ads, or subscriptions
+WHAT FRY DAY DOES
+• Live local UV forecasts: See current UV Index, daily max UV, sunrise/sunset times, cloud cover, and altitude—powered by Open-Meteo with on-device caching so forecasts keep advancing even offline.
+• Automatic Live Activities: Starting a session puts an elapsed timer and quick End link on your Lock Screen and Dynamic Island.
+• Home Screen widgets: Small and medium widgets step through your cached UV forecast every 15 minutes with gentle, battery-friendly refreshes.
+• Flexible session logging: Save outdoor sessions locally on your device, adjust the end time if you forgot to stop when heading inside, or log past outdoor time from earlier today.
+• Best-effort exposure warnings: With optional notification permission, Fry Day schedules a local forecast-based warning that adapts to changing hourly UV during your session.
+• Personalized exposure estimates: Select your clothing level, sunscreen SPF, Fitzpatrick skin type, and optional age to view modeled vitamin D and current-UV burn-limit estimates.
+• Optional Apple Health integration: Import available age and skin type, and separately opt in to export completed session estimates to Health’s dietary Vitamin D category with duplicate-safe sync IDs.
 
-Vitamin D values are modeled estimates from an inherited formula, not measurements or clinically validated predictions. Optional Health export saves sun-derived estimates in the dietary Vitamin D category, where Health may combine them with food and supplement intake. Fry Day does not measure vitamin D status or tell you how long sun exposure is safe. Exposure warnings use an inherited estimate and are not a guarantee against sunburn; forecasts and notification delivery may be delayed. Consult a healthcare professional for medical advice.
+FREE, PRIVATE & OPEN SOURCE
+Fry Day is a free, independent continuation of the open-source Sun Day app (Unlicense). There are no accounts, no analytics SDKs, no ads, and no developer-operated servers. Your session history stays on your device in a local, backup-excluded file.
 
-Weather forecasts are provided by Open-Meteo. Actual widget and Live Activity updates depend on iOS settings and scheduling.
+IMPORTANT LIMITATIONS
+Vitamin D and burn-limit values are modeled estimates from an inherited formula, not measurements or clinically validated predictions. They do not measure vitamin D blood levels or establish a safe duration of sun exposure. Optional Apple Health export writes sun-derived estimates to Health’s dietary Vitamin D category, where Health may combine them with food and supplement intake. Exposure warnings are best-effort forecast estimates and do not guarantee sunburn prevention; sunscreen does not extend warning times, and iOS or Focus settings may delay delivery. Always use sun protection and consult a healthcare professional for medical advice.
 
-Fry Day is a free, independent continuation of the open-source Sun Day app. Source code, methodology, and original-project attribution are available on GitHub.
+Weather forecasts are provided by Open-Meteo (CC BY 4.0). Actual widget and Live Activity timing depends on iOS settings and scheduling.
 
 ## URLs
 
@@ -40,15 +44,31 @@ Fry Day is a free, independent continuation of the open-source Sun Day app. Sour
 - Marketing/source: https://github.com/khouryg/fry-day
 - Methodology: https://github.com/khouryg/fry-day/blob/main/METHODOLOGY.md
 
-Keywords: uv,index,sun,outdoors,vitamin d,exposure,timer,live activity,weather
+Keywords (96/100 chars — zero duplicates with App Name or Subtitle):
+`index,outdoors,vitamin d,exposure,live activity,weather,skin,sunscreen,burn,health,spf,widget,log`
+
+(If keeping the original subtitle `UV forecast & session timer`, swap `spf,log` to `local,tracker`:
+`index,outdoors,vitamin d,exposure,live activity,weather,skin,sunscreen,burn,health,tracker,widget` — 97/100 chars.)
 
 ## Review notes
 
-Fry Day is an independent continuation of jackjackbits/sunday, released under the Unlicense. The original license and attribution are retained in the public repository. This app adds persistent corrected sessions, Live Activities and forecast-driven widget updates, and fixes data-integrity and resource-packaging issues.
+Fry Day is a free, independent continuation of jackjackbits/sunday (Unlicense). Original license and attribution are retained in the public repository; Open-Meteo weather data is attributed under CC BY 4.0.
 
-No login or purchase is required. Allow location to load UV forecasts. Begin is available when the local forecast UV is above zero; End remains available for a running session. To review the session feature, use a location and time with nonzero forecast UV. The clock and UV forecast are real rather than a fabricated review mode. How It Works is opened from the title/info control; session history and optional Health import are there.
+No login, account, or payment is required. Launch the app, allow location access, and connect to the internet to load the local UV forecast. Begin is enabled when the current local forecast UV is above zero; End remains available for a running session. To review the timer and Live Activity, test at a location and time with nonzero forecast UV (there is no fabricated review mode). Tap the FRY DAY header to open How It Works, which includes forecast refresh, Saved Sessions history, methodology/privacy links, and optional Apple Health settings.
 
-Health integration is optional. Profile import reads available age and skin type. Separately opting into export requests dietary Vitamin D write permission and saves completed session estimates there. These sun-derived estimates may be combined with dietary intake in Health; the app discloses this and labels the source in metadata. Local saves do not depend on Health. The owner chose to retain the inherited estimates for the first release and defer additional scientific validation. The model's limitations are disclosed in the app, methodology, and listing.
+Apple Health integration is completely optional and split into two separate permissions:
+1. Profile import reads available age and Fitzpatrick skin type on-device.
+2. Export (opt-in toggle) requests dietary Vitamin D write permission and saves completed session estimates there with metadata explicitly marking them as unvalidated sun-exposure estimates (not food or supplements) and stable sync identifiers (`HKMetadataKeySyncIdentifier`). The dietary-category mismatch and potential aggregation with food/supplements are disclosed in the app, permission prompt, and listing. Local saves never depend on Health.
+
+Notifications are optional and schedule a local, best-effort exposure warning during a running session. The inherited vitamin D and current-UV burn-limit formulas are not clinically validated and are explicitly disclosed as modeled estimates, not medical advice or guaranteed burn prevention.
+
+Build 1.0.0 (8) fixes the current-UV burn-limit calculation, updates the launch screen to FRY DAY, improves Lock Screen Live Activity readability in Light Mode and Dynamic Island compact timer layout, resolves sheet/notification/cache edge cases, and restores HealthKit unit tests.
+
+## Screenshot status — action required before submission
+
+- `Docs/AppStoreScreenshots/01-home.png` was captured from build 3 (missing the `EST. BURN LIMIT` column present in builds 6–8).
+- `Docs/AppStoreScreenshots/ipad-13-home.jpg` was captured from build 6 (showing the superseded `17h 18m` overnight burn-limit bug and mismatched timezone sunrise/sunset).
+- Re-capture raw home, Live Activity (including Light Mode), and history screenshots from build 8 before finalizing the App Store version screenshots, then run `swift Docs/AppStoreScreenshots/render.swift /Users/gk/Documents/ChatGPT/Fry\ Day/Docs/AppStoreScreenshots`.
 
 ## Export compliance
 
@@ -85,3 +105,9 @@ TestFlight 1.0.0 (4) completed processing and shows Testing in Fry Day Internal.
 ## Build 5 Health export update
 
 The owner authorized optional export to dietary Vitamin D after build 4. Build 5 is now Testing in Fry Day Internal, with saved testing notes (build ID `b0d89f0e-dfd9-4878-b133-b588cfdc8e78`). The App Store description and review notes now disclose optional export and the dietary-category mismatch. Three approved screenshots are uploaded in home, Live Activity, history order. The age rating questionnaire calculates 16+ with regional and older-OS variations. Third-party content rights are declared based on the retained upstream license and attributed weather data. Privacy publication, free price setup, territories/trader information, medical-device declaration, physical checks, and public review submission remain.
+
+TestFlight 1.0.0 (7) completed processing September 25, 2026. The burn-limit correction testing notes are saved, and Fry Day Internal shows Testing with one owner tester. Build ID: `5b9612f5-9af3-454f-b92b-9c1fdea14ba7`. No App Review reply or replacement submission was made.
+
+## Build 8 upload — December 12, 2026
+
+Uploaded Build `1.0.0 (8)` from `/tmp/FryDay-1.0.0-8.xcarchive` to App Store Connect (`method=app-store-connect`, `destination=upload`, `manageAppVersionAndBuildNumber=false`). Upload succeeded with zero ITMS errors (non-blocking iOS 27 SDK April 2027 reminder only) and entered Apple processing. Processing completion, `Fry Day Internal` group assignment, Build 8 screenshot replacement, physical-device recording/checks, and App Review submission remain to complete in App Store Connect.

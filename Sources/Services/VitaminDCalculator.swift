@@ -11,13 +11,20 @@ final class VitaminDCalculator: ObservableObject {
     @Published var errorMessage: String?
     @Published private(set) var settings = ExposureSettings()
     @Published private(set) var now = Date()
-    private var loaded = false
+    @Published private(set) var todayTotal = 0.0
+    @Published private(set) var estimatedBurnDuration: TimeInterval?
+    @Published private(set) var currentUV: Double?
+    @Published private(set) var exposureWarningStatus: String?
+    @Published private(set) var liveActivityStatus: String?
+    @Published private(set) var completed: [ExposureSession] = []
+    @Published private(set) var completedTotals: [UUID: ExposureTotals] = [:]
+    @Published private(set) var loaded = false
+
     private let store: SessionFileStore
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var forecast: [UVSample] = []
     private var weatherUpdatedAt: Date?
-    private var currentUV: Double?
     private let activity = SessionActivityController()
     private let exposureWarning = ExposureWarningController()
     private let shared = UserDefaults(suiteName: "group.com.khouryg.fryday")
@@ -27,31 +34,24 @@ final class VitaminDCalculator: ObservableObject {
     private var isForeground = UIApplication.shared.applicationState == .active
     private var activeTotals = ExposureTotalsAccumulator()
     private var activeTodayTotals = ExposureTotalsAccumulator()
+    private var sessionRevision = 0
     private var historyDirty = true
     private var historyDay: Date?
     private var savedTodayTotal = 0.0
     private var historyContainsFutureEnd = false
-    @Published private(set) var todayTotal = 0.0
-
-    @Published private(set) var estimatedBurnDate: Date?
-    private var burnEstimateUpdatedAt = Date.distantPast
 
     var estimatedBurnTimeText: String {
-        guard let date = estimatedBurnDate else { return "—" }
-        let seconds = date.timeIntervalSince(now)
-        if seconds <= 0 { return "Reached" }
+        guard let seconds = estimatedBurnDuration else { return "—" }
         if seconds < 60 { return "<1 min" }
-        let minutes = Int(ceil(seconds / 60))
+        // Match the inherited current-rate display, rounded down to whole minutes.
+        let minutes = Int(min(seconds / 60, Double(Int.max / 2)))
         return minutes < 60 ? "\(minutes) min" : "\(minutes / 60)h \(minutes % 60)m"
     }
 
-    var exposureWarningStatus: String? { exposureWarning.status }
-    var liveActivityStatus: String? { activity.status }
     var active: ExposureSession? { archive.active }
     var isInSun: Bool { active != nil && active?.end == nil }
     var sessionVitaminD: Double { totals.iu }
     var sessionStartTime: Date? { active?.start }
-    var completed: [ExposureSession] { archive.completed.sorted { $0.start > $1.start } }
     var hasIncompleteCoverage: Bool {
         guard let active else { return false }
         return (active.end ?? now).timeIntervalSince(active.start) - totals.coveredSeconds > 60
@@ -60,6 +60,12 @@ final class VitaminDCalculator: ObservableObject {
     init(store: SessionFileStore? = nil) {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FryDay", isDirectory: true)
         self.store = store ?? SessionFileStore(url: directory.appendingPathComponent("sessions.json"))
+        exposureWarning.onStatusChange = { [weak self] status in
+            self?.exposureWarningStatus = status
+        }
+        activity.onStatusChange = { [weak self] status in
+            self?.liveActivityStatus = status
+        }
         removeLegacySessionNotifications()
         reload()
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -85,9 +91,28 @@ final class VitaminDCalculator: ObservableObject {
         syncActivity(allowStart: false)
     }
 
+    deinit {
+        timer?.invalidate()
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    private func rebuildCompletedCache() {
+        let sorted = archive.completed.sorted { $0.start > $1.start }
+        completed = sorted
+        var totalsByID: [UUID: ExposureTotals] = [:]
+        totalsByID.reserveCapacity(sorted.count)
+        for session in sorted {
+            let end = session.end ?? session.start
+            totalsByID[session.id] = session.totals(until: end)
+        }
+        completedTotals = totalsByID
+    }
+
     func reload() {
         do {
             archive = try store.load()
+            sessionRevision += 1
+            rebuildCompletedCache()
             exposureWarning.synchronize(session: active)
             historyDirty = true
             settings = archive.settings
@@ -101,13 +126,17 @@ final class VitaminDCalculator: ObservableObject {
     }
 
     @discardableResult
-    private func commit(_ updated: SessionArchive) -> Bool {
+    private func commit(_ updated: SessionArchive, requestWarningPermission: Bool = false) -> Bool {
         guard loaded else { return false }
         do {
             try store.save(updated)
-            if updated.completed != archive.completed { historyDirty = true }
+            let completedChanged = updated.completed != archive.completed
+            let activeChanged = updated.active != archive.active
+            if completedChanged { historyDirty = true }
+            if activeChanged { sessionRevision += 1 }
             archive = updated
-            exposureWarning.synchronize(session: active)
+            if completedChanged { rebuildCompletedCache() }
+            exposureWarning.synchronize(session: active, requestPermission: requestWarningPermission)
             errorMessage = nil
             refresh(forceWidget: true)
             return true
@@ -118,24 +147,36 @@ final class VitaminDCalculator: ObservableObject {
     }
 
     func startSession() {
-        guard loaded, active == nil, let uv = currentUV, uv > 0,
-              let weatherDate = weatherUpdatedAt, Date().timeIntervalSince(weatherDate) < 900,
-              ExposureSession.uv(at: Date(), in: forecast) != nil else {
-            errorMessage = "Refresh UV data before beginning a session."
+        guard loaded else {
+            errorMessage = "Your saved sessions could not be opened. Reload saved sessions before starting."
+            return
+        }
+        guard active == nil else {
+            errorMessage = "Finish or discard your pending session before beginning a new one."
             return
         }
         let date = Date()
+        guard let weatherDate = weatherUpdatedAt,
+              date.timeIntervalSince(weatherDate) >= -60,
+              date.timeIntervalSince(weatherDate) < 900,
+              let uv = ExposureSession.uv(at: date, in: forecast) else {
+            errorMessage = "Refresh UV data before beginning a session."
+            return
+        }
+        guard uv > 0 else {
+            errorMessage = "Current forecast UV is 0. Wait for daylight before beginning a session."
+            return
+        }
         var updated = archive
         updated.active = ExposureSession(start: date, reminderDate: date, segments: [ExposureSegment(start: date, settings: settings, forecast: forecast)])
-        guard commit(updated) else { return }
+        guard commit(updated, requestWarningPermission: true) else { return }
         syncActivity(allowStart: true)
-        exposureWarning.synchronize(session: active, requestPermission: true)
     }
 
     func prepareCompletion(sessionID: UUID? = nil) {
         guard let active, active.end == nil, sessionID == nil || active.id == sessionID else { return }
         var updated = archive
-        updated.active?.end = Date()
+        updated.active?.end = max(active.start, Date())
         guard commit(updated) else { return }
         syncActivity(allowStart: false)
     }
@@ -155,9 +196,12 @@ final class VitaminDCalculator: ObservableObject {
         guard active != nil else { return }
         var updated = archive
         updated.active?.end = nil
-        guard commit(updated) else { return }
+        if !forecast.isEmpty, forecast != updated.active?.segments.last?.forecast {
+            updated.active?.segments.append(ExposureSegment(start: Date(), settings: settings, forecast: forecast))
+            updated.active?.trimClosedSegments()
+        }
+        guard commit(updated, requestWarningPermission: true) else { return }
         syncActivity(allowStart: true)
-        exposureWarning.synchronize(session: active, requestPermission: true)
     }
 
     @discardableResult
@@ -177,8 +221,25 @@ final class VitaminDCalculator: ObservableObject {
 
     @discardableResult
     func addManualSession(start: Date, end: Date, settings: ExposureSettings, forecast: [UVSample]) -> Bool {
-        guard loaded, active == nil, start < end, end <= Date() else { return false }
-        let session = ExposureSession(start: start, end: end, reminderDate: end, segments: [ExposureSegment(start: start, settings: settings, forecast: forecast)])
+        guard loaded else {
+            errorMessage = "Your saved sessions could not be opened. Reload saved sessions before saving."
+            return false
+        }
+        guard active == nil else {
+            errorMessage = "End your active session before logging a past session."
+            return false
+        }
+        guard start < end else {
+            errorMessage = "End time must be after start time."
+            return false
+        }
+        guard end <= Date() else {
+            errorMessage = "End time cannot be in the future."
+            return false
+        }
+        let sanitized = UVSample.sanitized(forecast)
+        let trimmed = UVSample.trimmed(sanitized, from: start, to: end)
+        let session = ExposureSession(start: start, end: end, reminderDate: end, segments: [ExposureSegment(start: start, settings: settings, forecast: trimmed)])
         guard session.totals(until: end).coveredSeconds >= end.timeIntervalSince(start) - 1 else {
             errorMessage = "UV data does not cover the whole interval. Choose a shorter interval or refresh the forecast."
             return false
@@ -191,8 +252,14 @@ final class VitaminDCalculator: ObservableObject {
     }
 
     func updateSettings(_ newSettings: ExposureSettings) {
+        guard newSettings != settings else { return }
         var updated = archive
-        if isInSun { updated.active?.segments.append(ExposureSegment(start: Date(), settings: newSettings, forecast: forecast)) }
+        if isInSun {
+            // Preserve the active session's forecast if settings change after relaunch before weather reloads.
+            let activeForecast = forecast.isEmpty ? (updated.active?.segments.last?.forecast ?? []) : forecast
+            updated.active?.segments.append(ExposureSegment(start: Date(), settings: newSettings, forecast: activeForecast))
+            updated.active?.trimClosedSegments()
+        }
         updated.settings = newSettings
         guard commit(updated) else { return }
         settings = newSettings
@@ -200,12 +267,19 @@ final class VitaminDCalculator: ObservableObject {
     }
 
     func updateForecast(_ samples: [UVSample], updatedAt: Date?) {
-        let sorted = samples.filter { $0.uv.isFinite }.sorted { $0.date < $1.date }
-        guard !sorted.isEmpty else { return }
-        if forecast != sorted && isInSun {
+        let sorted = UVSample.sanitized(samples)
+        if sorted.isEmpty {
+            forecast = []
+            weatherUpdatedAt = nil
+            refresh(forceWidget: true)
+            syncActivity(allowStart: false)
+            return
+        }
+        if isInSun && sorted != archive.active?.segments.last?.forecast {
             var updated = archive
             // Keep the forecast used for elapsed time; new conditions affect future time only.
             updated.active?.segments.append(ExposureSegment(start: Date(), settings: settings, forecast: sorted))
+            updated.active?.trimClosedSegments()
             guard commit(updated) else { return }
         }
         forecast = sorted
@@ -230,17 +304,15 @@ final class VitaminDCalculator: ObservableObject {
         let previousNow = now
         now = Date()
         if now < previousNow { historyDirty = true }
-        totals = active.map { activeTotals.totals(for: $0, until: now) } ?? ExposureTotals()
-        // Reuse the warning model without repeating forecast integration every timer tick.
-        if forceWidget || now < burnEstimateUpdatedAt || now.timeIntervalSince(burnEstimateUpdatedAt) >= 60 {
-            let session = active ?? ExposureSession(start: now, reminderDate: now,
-                segments: [ExposureSegment(start: now, settings: settings, forecast: forecast)])
-            let elapsed = session.totals(until: now)
-            let complete = elapsed.coveredSeconds >= max(0, now.timeIntervalSince(session.start)) - 1
-            let canEstimate = active != nil || (ExposureSession.uv(at: now, in: forecast) ?? 0) > 0
-            estimatedBurnDate = complete && canEstimate ? session.exposureWarningDate(now: now) : nil
-            burnEstimateUpdatedAt = now
-        }
+        totals = active.map { activeTotals.totals(for: $0, until: now, revision: sessionRevision) } ?? ExposureTotals()
+        // Enforce the same 24-hour forecast expiry as UVService so UV, burn limit, and rate never diverge.
+        let freshForecast = weatherUpdatedAt.map { now.timeIntervalSince($0) <= ForecastRefreshPolicy.maximumAge } ?? false
+        let updatedUV = freshForecast ? ExposureSession.uv(at: now, in: forecast) : nil
+        if currentUV != updatedUV { currentUV = updatedUV }
+        // The card describes today's current rate, not a future warning date that
+        // may include an entire night. It is not a remaining-session countdown.
+        let updatedBurn = updatedUV.flatMap { settings.estimatedBurnDuration(uv: $0) }
+        if estimatedBurnDuration != updatedBurn { estimatedBurnDuration = updatedBurn }
         let day = Calendar.current.startOfDay(for: now)
         if historyDirty || historyDay != day || historyContainsFutureEnd {
             savedTodayTotal = archive.completed.reduce(0) { $0 + $1.totals(until: now, since: day).iu }
@@ -249,12 +321,12 @@ final class VitaminDCalculator: ObservableObject {
             historyDirty = false
         }
         let currentToday = active.map {
-            day <= $0.start ? totals.iu : activeTodayTotals.totals(for: $0, until: now, since: day).iu
+            day <= $0.start ? totals.iu : activeTodayTotals.totals(for: $0, until: now, since: day, revision: sessionRevision).iu
         } ?? 0
         let total = savedTodayTotal + currentToday
         if todayTotal != total { todayTotal = total }
-        currentUV = ExposureSession.uv(at: now, in: forecast)
-        currentVitaminDRate = settings.hourlyIU(uv: currentUV ?? 0)
+        let rate = settings.hourlyIU(uv: updatedUV ?? 0)
+        if currentVitaminDRate != rate { currentVitaminDRate = rate }
         startTimer()
         guard forceWidget || now.timeIntervalSince(lastWidgetUpdate) >= 15 * 60 else { return }
         // Collapse multiple synchronous changes (save + settings/forecast update) into one write/reload.

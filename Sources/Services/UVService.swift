@@ -12,27 +12,68 @@ final class UVService: ObservableObject {
     private var requestedLocation: CLLocation?
     private var generation = UUID()
     private var refreshPolicy = ForegroundRefreshPolicy()
-    private let cacheURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("fryday-weather.json")
+    private let shared: UserDefaults?
+    private let cacheURL: URL
+    private let fetcher: (CLLocation) async throws -> WeatherSnapshot
+
+    init(
+        defaults: UserDefaults? = UserDefaults(suiteName: "group.com.khouryg.fryday"),
+        cacheURL: URL? = nil,
+        fetcher: ((CLLocation) async throws -> WeatherSnapshot)? = nil
+    ) {
+        self.shared = defaults
+        self.cacheURL = cacheURL ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("fryday-weather.json")
+        self.fetcher = fetcher ?? { location in
+            try await WeatherClient.fetch(
+                latitude: location.coordinate.latitude,
+                longitude: location.coordinate.longitude,
+                altitude: location.verticalAccuracy >= 0 ? location.altitude : nil
+            )
+        }
+    }
 
     var samples: [UVSample] { snapshot?.samples ?? [] }
     var lastSuccessfulUpdate: Date? { snapshot?.updatedAt }
     var currentLatitude: Double { snapshot?.latitude ?? 0 }
+
+    private var useSecondDay: Bool {
+        snapshot?.sunset.map { Date() > $0 } ?? false
+    }
+
+    private var secondDayExpired: Bool {
+        useSecondDay && (snapshot?.tomorrowSunset.map { Date() > $0 } ?? false)
+    }
+
+    var displaySunrise: Date? {
+        guard let snapshot, !secondDayExpired else { return nil }
+        return useSecondDay ? snapshot.tomorrowSunrise : snapshot.sunrise
+    }
+
+    var displaySunset: Date? {
+        guard let snapshot, !secondDayExpired else { return nil }
+        return useSecondDay ? snapshot.tomorrowSunset : snapshot.sunset
+    }
+
+    var displayMaxUV: Double? {
+        guard let snapshot, !secondDayExpired else { return nil }
+        return useSecondDay ? snapshot.tomorrowMaxUV : snapshot.maxUV
+    }
+
+    var isDisplayingTomorrow: Bool {
+        guard let date = displaySunrise ?? displaySunset else { return false }
+        return Calendar.current.isDateInTomorrow(date)
+    }
+
     var isVitaminDWinter: Bool {
-        Self.isWinter(latitude: currentLatitude, month: Calendar.current.component(.month, from: Date()), maxUV: snapshot?.maxUV ?? 0)
+        guard let snapshot else { return false }
+        let maxUV = displayMaxUV ?? snapshot.maxUV
+        return Self.isWinter(latitude: snapshot.latitude, month: Calendar.current.component(.month, from: Date()), maxUV: maxUV)
     }
-    var shouldShowTomorrowTimes: Bool { snapshot?.sunset.map { Date() > $0 } ?? false }
-    var displaySunrise: Date? { shouldShowTomorrowTimes ? snapshot?.tomorrowSunrise : snapshot?.sunrise }
-    var displaySunset: Date? { shouldShowTomorrowTimes ? snapshot?.tomorrowSunset : snapshot?.sunset }
-    var displayMaxUV: Double { (shouldShowTomorrowTimes ? snapshot?.tomorrowMaxUV : snapshot?.maxUV) ?? 0 }
-    var currentCloudCover: Double { snapshot?.cloudCover ?? 0 }
+
+    var currentCloudCover: Double? { snapshot?.cloudCover(at: Date()) }
     var currentAltitude: Double { snapshot?.altitude ?? 0 }
-    var moonPhaseIcon: String {
-        // Approximate synodic phase; no network request or fabricated fallback.
-        let days = Date().timeIntervalSince1970 / 86400 - 10962.75972
-        let phase = (days / 29.530588853).truncatingRemainder(dividingBy: 1)
-        let index = Int(((phase + 1).truncatingRemainder(dividingBy: 1) * 8).rounded()) % 8
-        return ["moonphase.new.moon", "moonphase.waxing.crescent", "moonphase.first.quarter", "moonphase.waxing.gibbous", "moonphase.full.moon", "moonphase.waning.gibbous", "moonphase.last.quarter", "moonphase.waning.crescent"][index]
-    }
+    var moonPhaseIcon: String { MoonPhase.iconName(at: Date()) }
+
     static func isWinter(latitude: Double, month: Int, maxUV: Double) -> Bool {
         guard abs(latitude) > 35 else { return maxUV < 3 }
         let northernMonth = latitude < 0 ? ((month + 5) % 12) + 1 : month
@@ -42,7 +83,6 @@ final class UVService: ObservableObject {
     func refreshCurrentUV() {
         let value = snapshot.flatMap { ForecastRefreshPolicy.uv(at: Date(), snapshot: $0) }
         if currentUV != value { currentUV = value }
-        let shared = UserDefaults(suiteName: "group.com.khouryg.fryday")
         let phase = moonPhaseIcon.replacingOccurrences(of: "moonphase.", with: "").replacingOccurrences(of: ".", with: " ")
         if shared?.string(forKey: "moonPhaseName") != phase { shared?.set(phase, forKey: "moonPhaseName") }
     }
@@ -77,11 +117,13 @@ final class UVService: ObservableObject {
            CLLocation(latitude: current.latitude, longitude: current.longitude).distance(from: location) > 25000 {
             snapshot = nil
             currentUV = nil
+            loadCache(near: location)
         }
-        if snapshot == nil { loadCache(near: location) }
+        let targetCacheURL = cacheURL
+        let fetch = fetcher
         request = Task {
             do {
-                let result = try await WeatherClient.fetch(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude, altitude: location.verticalAccuracy >= 0 ? location.altitude : nil)
+                let result = try await fetch(location)
                 guard !Task.isCancelled, generation == identifier else { return }
                 refreshPolicy.succeeded()
                 snapshot = result
@@ -89,8 +131,12 @@ final class UVService: ObservableObject {
                 refreshCurrentUV()
                 isOfflineMode = false
                 isLoading = false
-                // A disposable cache failure must not hide valid weather data.
-                if let encoded = try? JSONEncoder().encode(result) { try? encoded.write(to: cacheURL, options: .atomic) }
+                // Write the disposable file cache off the main actor.
+                Task.detached(priority: .utility) {
+                    if let encoded = try? JSONEncoder().encode(result) {
+                        try? encoded.write(to: targetCacheURL, options: .atomic)
+                    }
+                }
             } catch {
                 guard !Task.isCancelled, generation == identifier else { return }
                 refreshPolicy.failed(at: Date())
@@ -104,19 +150,20 @@ final class UVService: ObservableObject {
     }
 
     private func shareForecast(_ forecast: WeatherSnapshot) {
-        let shared = UserDefaults(suiteName: "group.com.khouryg.fryday")
         if let data = try? JSONEncoder().encode(forecast) { shared?.set(data, forKey: "weatherSnapshot") }
     }
 
     private func loadCache(near location: CLLocation) {
-        let shared = UserDefaults(suiteName: "group.com.khouryg.fryday")
+        let now = Date()
         let candidates = [(try? Data(contentsOf: cacheURL)), shared?.data(forKey: "weatherSnapshot")]
             .compactMap { $0 }.compactMap { try? JSONDecoder().decode(WeatherSnapshot.self, from: $0) }
-            .filter { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: location) < 25000 && ExposureSession.uv(at: Date(), in: $0.samples) != nil }
+            .filter {
+                CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: location) < 25000 &&
+                ForecastRefreshPolicy.uv(at: now, snapshot: $0) != nil
+            }
         guard let cached = candidates.max(by: { $0.updatedAt < $1.updatedAt }) else { return }
         snapshot = cached
         shareForecast(cached)
-        isOfflineMode = true
         refreshCurrentUV()
     }
 }

@@ -6,7 +6,7 @@ options:
 settings:
   base:
     MARKETING_VERSION: 1.0.0
-    CURRENT_PROJECT_VERSION: 6
+    CURRENT_PROJECT_VERSION: 8
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTS_MACCATALYST: false
@@ -55,7 +55,7 @@ targets:
     platform: iOS
     sources:
       - path: SundayWidget
-        excludes: [Info.plist, SundayWidget.intentdefinition, SundayWidget.entitlements]
+        excludes: [Info.plist, SundayWidget.entitlements]
       - Shared
       - Sources/Models/UVSample.swift
       - Sources/Models/WeatherForecast.swift

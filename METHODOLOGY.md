@@ -32,3 +32,7 @@ Modeled estimates remain saved locally. With separate opt-in and write permissio
 ## Provenance
 
 The original implementation and research references remain available in the [upstream methodology at the reviewed commit](https://github.com/jackjackbits/sunday/blob/d8331e9acafd3f3b33cdd2d41fd89a347b385c22/METHODOLOGY.md). Citing that document does not establish validation of Fry Day's formula. A scientific review of coefficients and product claims remains a release-readiness item.
+
+## Current-UV burn-limit display
+
+The home card uses the inherited skin-type threshold divided by the current forecast UV, assuming that UV stays constant. It is a duration at the current rate, not a remaining-session countdown. It does not integrate future nighttime hours, subtract prior exposure, or extend the duration for sunscreen or clothing. Zero or unavailable UV displays no estimate. The notification scheduler separately integrates the changing forecast and recorded session exposure. Neither value is a measured burn threshold or a guaranteed safe exposure time.

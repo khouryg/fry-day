@@ -2,18 +2,21 @@ import SwiftUI
 import CoreLocation
 
 struct ContentView: View {
+    private enum PresentedSheet: Identifiable, Equatable {
+        case info, manual, clothing, sunscreen, skinType, completion
+        var id: Self { self }
+    }
+
     @EnvironmentObject var locationManager: LocationManager
+    @EnvironmentObject var healthManager: HealthManager
     @EnvironmentObject var uvService: UVService
     @EnvironmentObject var vitaminDCalculator: VitaminDCalculator
     @StateObject private var networkMonitor = NetworkMonitor()
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showClothingPicker = false
-    @State private var showSunscreenPicker = false
-    @State private var showSkinTypePicker = false
-    @State private var showInfoSheet = false
-    @State private var showManualExposureSheet = false
-    private let timer = Timer.publish(every: 60, tolerance: 5, on: .main, in: .common).autoconnect()
-    private var displayedUV: Double { uvService.currentUV ?? 0 }
+    @State private var presentedSheet: PresentedSheet?
+    @State private var lastWeatherCheck = Date.distantPast
+    private var currentUV: Double? { vitaminDCalculator.currentUV ?? uvService.currentUV }
+    private var displayedUV: Double { currentUV ?? 0 }
 
     var body: some View {
         ZStack {
@@ -29,20 +32,53 @@ struct ContentView: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
         }
-
-        .sheet(isPresented: $showInfoSheet) { InfoSheet() }
-        .sheet(isPresented: $showManualExposureSheet) { ManualExposureSheet() }
-        .sheet(isPresented: Binding(get: { vitaminDCalculator.active?.end != nil }, set: { _ in })) {
-            if let session = vitaminDCalculator.active { SessionCompletionSheet(session: session) }
+        .sheet(item: $presentedSheet, onDismiss: syncCompletionSheet) { sheet in
+            switch sheet {
+            case .info:
+                InfoSheet()
+            case .manual:
+                ManualExposureSheet()
+            case .clothing:
+                ClothingPicker(selection: profileBinding(\.clothing))
+                    .presentationDetents([.medium])
+                    .presentationDragIndicator(.visible)
+            case .sunscreen:
+                SunscreenPicker(selection: profileBinding(\.sunscreen))
+                    .presentationDetents([.medium])
+                    .presentationDragIndicator(.visible)
+            case .skinType:
+                SkinTypePicker(selection: profileBinding(\.skin))
+            case .completion:
+                if let session = vitaminDCalculator.active {
+                    SessionCompletionSheet(session: session)
+                }
+            }
         }
         .alert("Couldn’t complete that action", isPresented: Binding(get: { vitaminDCalculator.errorMessage != nil }, set: { if !$0 { vitaminDCalculator.errorMessage = nil } })) {
             Button("OK") { vitaminDCalculator.errorMessage = nil }
-            Button("Reload saved sessions") { vitaminDCalculator.reload() }
+            if locationManager.location != nil {
+                Button("Refresh UV data") {
+                    vitaminDCalculator.errorMessage = nil
+                    refreshWeather(force: true)
+                }
+            }
+            if !vitaminDCalculator.loaded {
+                Button("Reload saved sessions") { vitaminDCalculator.reload() }
+            }
         } message: { Text(vitaminDCalculator.errorMessage ?? "") }
-        .task { locationManager.requestPermission(); refreshWeather() }
+        .task {
+            locationManager.requestPermission()
+            healthManager.refreshAuthorizationStatus()
+            syncForecastToCalculator()
+            refreshWeather()
+            syncCompletionSheet()
+        }
         .onChange(of: locationManager.location) { _, _ in refreshWeather() }
         .onChange(of: uvService.snapshot?.updatedAt) { _, _ in
-            vitaminDCalculator.updateForecast(uvService.samples, updatedAt: uvService.lastSuccessfulUpdate)
+            syncForecastToCalculator()
+        }
+        .onChange(of: vitaminDCalculator.active?.end != nil) { _, _ in
+            syncCompletionSheet()
         }
         .onChange(of: networkMonitor.isConnected) { _, connected in
             if connected {
@@ -51,18 +87,41 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { locationManager.requestPermission(); refreshWeather() }
-            else { locationManager.stopUpdatingLocation() }
+            if phase == .active {
+                locationManager.requestPermission()
+                healthManager.refreshAuthorizationStatus()
+                refreshWeather()
+                syncCompletionSheet()
+            } else {
+                locationManager.stopUpdatingLocation()
+            }
         }
-        .onReceive(timer) { _ in
-            if scenePhase == .active { refreshWeather() }
+        .onChange(of: vitaminDCalculator.now) { _, now in
+            guard scenePhase == .active else { return }
+            if now < lastWeatherCheck || now.timeIntervalSince(lastWeatherCheck) >= 60 {
+                lastWeatherCheck = now
+                refreshWeather()
+            }
         }
         .onOpenURL { url in
             guard url.scheme == "fryday", url.host == "end",
                   let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "session" })?.value,
                   let id = UUID(uuidString: value) else { return }
             vitaminDCalculator.prepareCompletion(sessionID: id)
+            syncCompletionSheet()
         }
+    }
+
+    private func syncCompletionSheet() {
+        if vitaminDCalculator.active?.end != nil {
+            if presentedSheet != .completion { presentedSheet = .completion }
+        } else if presentedSheet == .completion {
+            presentedSheet = nil
+        }
+    }
+
+    private func syncForecastToCalculator() {
+        vitaminDCalculator.updateForecast(uvService.samples, updatedAt: uvService.lastSuccessfulUpdate)
     }
 
     private func profileBinding<T>(_ key: WritableKeyPath<ExposureSettings, T>) -> Binding<T> {
@@ -70,8 +129,13 @@ struct ContentView: View {
             var settings = vitaminDCalculator.settings; settings[keyPath: key] = $0; vitaminDCalculator.updateSettings(settings)
         })
     }
+
     private func refreshWeather(force: Bool = false) {
-        if let location = locationManager.location { uvService.fetchUVData(for: location, force: force, isTracking: vitaminDCalculator.isInSun) }
+        if let location = locationManager.location {
+            uvService.fetchUVData(for: location, force: force, isTracking: vitaminDCalculator.isInSun)
+        } else {
+            uvService.refreshCurrentUV()
+        }
     }
     // Preserve Sun Day's card order, dimensions, and spacing.
     private var dashboard: some View {
@@ -100,7 +164,7 @@ struct ContentView: View {
             }
             .disabled(displayedUV == 0 && !vitaminDCalculator.isInSun)
             .opacity(displayedUV == 0 && !vitaminDCalculator.isInSun ? 0.6 : 1)
-            Button { showManualExposureSheet = true } label: {
+            Button { presentedSheet = .manual } label: {
                 Image(systemName: "clock.arrow.circlepath").font(.system(size: 24)).foregroundColor(.white)
                     .frame(width: 60).padding(.vertical, 20).background(Color.black.opacity(0.2)).cornerRadius(15)
             }.accessibilityLabel("Log past exposure").disabled(vitaminDCalculator.active != nil).opacity(vitaminDCalculator.active != nil ? 0.4 : 1)
@@ -111,8 +175,8 @@ struct ContentView: View {
     }
     private func moonPhaseIcon() -> String { uvService.moonPhaseIcon }
     private var gradientColors: [Color] {
-        let hour = Calendar.current.component(.hour, from: Date())
-        let minute = Calendar.current.component(.minute, from: Date())
+        let hour = Calendar.current.component(.hour, from: vitaminDCalculator.now)
+        let minute = Calendar.current.component(.minute, from: vitaminDCalculator.now)
         let timeProgress = Double(hour) + Double(minute) / 60.0
         
         if timeProgress < 5 || timeProgress > 22 {
@@ -155,7 +219,7 @@ struct ContentView: View {
     }
     
     private var headerSection: some View {
-        Button(action: { showInfoSheet = true }) {
+        Button(action: { presentedSheet = .info }) {
             Text("FRY DAY")
                 .font(.system(size: 40, weight: .bold, design: .rounded))
                 .foregroundColor(.white)
@@ -192,7 +256,7 @@ struct ContentView: View {
                     .foregroundColor(.white.opacity(0.7))
                     .tracking(1.5)
                 
-                Text(uvService.currentUV.map { String(format: "%.1f", $0) } ?? "—")
+                Text(currentUV.map { String(format: "%.1f", $0) } ?? "—")
                     .font(.system(size: 72, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
             }
@@ -212,15 +276,15 @@ struct ContentView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Estimated time to burn")
-                .accessibilityValue(vitaminDCalculator.estimatedBurnDate == nil
+                .accessibilityValue(vitaminDCalculator.estimatedBurnDuration == nil
                     ? "Unavailable from current forecast" : vitaminDCalculator.estimatedBurnTimeText)
-                .accessibilityHint("Forecast-based estimate, not a guaranteed safe exposure limit")
+                .accessibilityHint("Estimate at the current UV level, not a guaranteed safe exposure limit")
 
                 VStack(spacing: 3) {
-                    Text(uvService.shouldShowTomorrowTimes ? "MAX TMRW" : "MAX UVI")
+                    Text(uvService.isDisplayingTomorrow ? "MAX TMRW" : "MAX UVI")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundColor(.white.opacity(0.6))
-                    Text(String(format: "%.1f", uvService.displayMaxUV))
+                    Text(uvService.displayMaxUV.map { String(format: "%.1f", $0) } ?? "—")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundColor(.white)
                     Text(" ")
@@ -235,7 +299,7 @@ struct ContentView: View {
                     Text(formatTime(uvService.displaySunrise))
                         .font(.system(size: 20, weight: .bold))
                         .foregroundColor(.white)
-                    if uvService.shouldShowTomorrowTimes {
+                    if uvService.isDisplayingTomorrow {
                         Text("TOMORROW")
                             .font(.system(size: 8, weight: .medium))
                             .foregroundColor(.white.opacity(0.5))
@@ -253,7 +317,7 @@ struct ContentView: View {
                     Text(formatTime(uvService.displaySunset))
                         .font(.system(size: 20, weight: .bold))
                         .foregroundColor(.white)
-                    if uvService.shouldShowTomorrowTimes {
+                    if uvService.isDisplayingTomorrow {
                         Text("TOMORROW")
                             .font(.system(size: 8, weight: .medium))
                             .foregroundColor(.white.opacity(0.5))
@@ -268,16 +332,18 @@ struct ContentView: View {
             // Show cloud/altitude/location info
             VStack(spacing: 2) {
                 HStack(spacing: 15) {
-                    HStack(spacing: 5) {
-                        Image(systemName: displayedUV == 0 ?
-                                         (uvService.currentCloudCover < 70 ? moonPhaseIcon() : "cloud.fill") :
-                                         uvService.currentCloudCover == 0 ? "sun.max" : 
-                                         uvService.currentCloudCover > 50 ? "cloud.fill" : "cloud")
-                            .font(.system(size: 10))
-                            .foregroundColor(.white.opacity(0.6))
-                        Text("\(Int(uvService.currentCloudCover))% clouds")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(.white.opacity(0.6))
+                    if let cloudCover = uvService.currentCloudCover {
+                        HStack(spacing: 5) {
+                            Image(systemName: displayedUV == 0 ?
+                                             (cloudCover < 70 ? moonPhaseIcon() : "cloud.fill") :
+                                             cloudCover == 0 ? "sun.max" :
+                                             cloudCover > 50 ? "cloud.fill" : "cloud")
+                                .font(.system(size: 10))
+                                .foregroundColor(.white.opacity(0.6))
+                            Text("\(Int(cloudCover))% clouds")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(.white.opacity(0.6))
+                        }
                     }
                     
                     if uvService.currentAltitude > 100 {
@@ -338,7 +404,7 @@ struct ContentView: View {
     }
     
     private var clothingSection: some View {
-        Button(action: { showClothingPicker.toggle() }) {
+        Button(action: { presentedSheet = .clothing }) {
             VStack(spacing: 10) {
                 Text("CLOTHING")
                     .font(.system(size: 10, weight: .bold))
@@ -359,15 +425,10 @@ struct ContentView: View {
             .background(Color.black.opacity(0.2))
             .cornerRadius(15)
         }
-        .sheet(isPresented: $showClothingPicker) {
-            ClothingPicker(selection: profileBinding(\.clothing))
-                .presentationDetents([.medium])
-                .presentationDragIndicator(.visible)
-        }
     }
     
     private var sunscreenSection: some View {
-        Button(action: { showSunscreenPicker.toggle() }) {
+        Button(action: { presentedSheet = .sunscreen }) {
             VStack(spacing: 10) {
                 Text("SUNSCREEN")
                     .font(.system(size: 10, weight: .bold))
@@ -388,15 +449,10 @@ struct ContentView: View {
             .background(Color.black.opacity(0.2))
             .cornerRadius(15)
         }
-        .sheet(isPresented: $showSunscreenPicker) {
-            SunscreenPicker(selection: profileBinding(\.sunscreen))
-                .presentationDetents([.medium])
-                .presentationDragIndicator(.visible)
-        }
     }
     
     private var skinTypeSection: some View {
-        Button(action: { showSkinTypePicker.toggle() }) {
+        Button(action: { presentedSheet = .skinType }) {
             VStack(spacing: 10) {
                 Text("SKIN TYPE")
                     .font(.system(size: 10, weight: .bold))
@@ -416,9 +472,6 @@ struct ContentView: View {
             .padding(.vertical, 15)
             .background(Color.black.opacity(0.2))
             .cornerRadius(15)
-        }
-        .sheet(isPresented: $showSkinTypePicker) {
-            SkinTypePicker(selection: profileBinding(\.skin))
         }
     }
 
@@ -528,10 +581,8 @@ struct ContentView: View {
         } else if value < 1000 {
             return "\(Int(value))"
         } else if value < 100000 {
-            // Add comma formatting for readability (shared formatter)
-            return Formatters.decimal.string(from: NSNumber(value: value)) ?? "\(Int(value))"
+            return value.formatted(.number.precision(.fractionLength(0)))
         } else {
-            // Handle very large numbers with K notation
             return String(format: "%.0fK", value / 1000)
         }
     }
@@ -540,24 +591,14 @@ struct ContentView: View {
         if value < 1000 {
             return "\(Int(value))"
         } else if value < 100000 {
-            // Add comma formatting for readability (shared formatter)
-            return Formatters.decimal.string(from: NSNumber(value: value)) ?? "\(Int(value))"
+            return value.formatted(.number.precision(.fractionLength(0)))
         } else {
             return String(format: "%.0fK", value / 1000)
         }
     }
-
-    private enum Formatters {
-        static let decimal: NumberFormatter = {
-            let f = NumberFormatter()
-            f.numberStyle = .decimal
-            f.maximumFractionDigits = 0
-            return f
-        }()
-    }
     
     private func sessionDurationString(from startTime: Date) -> String {
-        let duration = Date().timeIntervalSince(startTime)
+        let duration = max(0, vitaminDCalculator.now.timeIntervalSince(startTime))
         let minutes = Int(duration / 60)
         
         if minutes == 0 {
@@ -574,10 +615,9 @@ struct ContentView: View {
 struct ClothingPicker: View {
     @Binding var selection: ClothingLevel
     @Environment(\.dismiss) var dismiss
-    @Environment(\.colorScheme) var colorScheme
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             List {
                 ForEach(ClothingLevel.allCases, id: \.self) { level in
                     Button(action: {
@@ -597,7 +637,11 @@ struct ClothingPicker: View {
                 }
             }
             .navigationTitle("Clothing Level")
-            .navigationBarItems(trailing: Button("Done") { dismiss() })
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .preferredColorScheme(.dark)
         }
         .presentationBackground(Color(UIColor.systemBackground).opacity(0.99))
@@ -607,11 +651,9 @@ struct ClothingPicker: View {
 struct SkinTypePicker: View {
     @Binding var selection: SkinType
     @Environment(\.dismiss) var dismiss
-    @Environment(\.colorScheme) var colorScheme
-    @EnvironmentObject var vitaminDCalculator: VitaminDCalculator
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             List {
                 ForEach(SkinType.allCases, id: \.self) { type in
                     Button(action: {
@@ -652,9 +694,12 @@ struct SkinTypePicker: View {
                 }
             }
             .navigationTitle("Fitzpatrick Skin Type")
-            .navigationBarItems(trailing: Button("Done") { dismiss() })
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .preferredColorScheme(.dark)
-
         }
         .presentationBackground(Color(UIColor.systemBackground).opacity(0.99))
     }
@@ -696,7 +741,7 @@ extension Color {
         case 8:
             (a, r, g, b) = (int >> 24, int >> 16 & 0xFF, int >> 8 & 0xFF, int & 0xFF)
         default:
-            (a, r, g, b) = (1, 1, 1, 0)
+            (a, r, g, b) = (255, 0, 0, 0)
         }
         self.init(
             .sRGB,
@@ -716,7 +761,7 @@ struct InfoSheet: View {
     @EnvironmentObject private var uvService: UVService
     @EnvironmentObject private var locationManager: LocationManager
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -733,7 +778,7 @@ struct InfoSheet: View {
                             Text(status).font(.caption).foregroundColor(.secondary)
                         }
                         Text("Exposure warning").font(.headline)
-                        Text("When notifications are allowed, sessions schedule a best-effort warning using the inherited skin-type exposure estimate and changing UV forecast. It is not a measured burn limit or a guarantee against sunburn. Unreported exposure and individual sensitivity are not accounted for. Sunscreen does not extend the warning time. Unexpected conditions may not update while the app is suspended; iOS settings may delay or silence the alert. Use sun protection from the start.").font(.caption).foregroundColor(.secondary)
+                        Text("The burn-limit card estimates duration at the current UV level and selected skin type, assuming UV stays constant. It is not a remaining-session countdown or a safe-exposure guarantee. When notifications are allowed, sessions schedule a best-effort warning using the inherited skin-type exposure estimate and changing UV forecast. It is not a measured burn limit or a guarantee against sunburn. Unreported exposure and individual sensitivity are not accounted for. Sunscreen does not extend the warning time. Unexpected conditions may not update while the app is suspended; iOS settings may delay or silence the alert. Use sun protection from the start.").font(.caption).foregroundColor(.secondary)
                         if let status = sessions.exposureWarningStatus {
                             Text(status).font(.caption).foregroundColor(.secondary)
                         }
@@ -742,12 +787,18 @@ struct InfoSheet: View {
                         if let updated = uvService.lastSuccessfulUpdate {
                             Text("Forecast updated \(updated.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundColor(.secondary)
                         }
-                    }
-                    if let error = uvService.lastError {
-                        Text(error).font(.caption).foregroundColor(.secondary)
-                        Button("Refresh UV data") {
-                            if let location = locationManager.location { uvService.fetchUVData(for: location, force: true, isTracking: sessions.isInSun) }
+                        if let error = uvService.lastError {
+                            Text(error).font(.caption).foregroundColor(.secondary)
                         }
+                        Button(uvService.isLoading ? "Refreshing UV data…" : "Refresh UV data") {
+                            if let location = locationManager.location {
+                                uvService.fetchUVData(for: location, force: true, isTracking: sessions.isInSun)
+                            } else {
+                                locationManager.requestPermission()
+                            }
+                        }
+                        .font(.caption)
+                        .disabled(uvService.isLoading)
                     }
                     NavigationLink("Saved sessions") { SessionHistoryView() }
                     VStack(alignment: .leading, spacing: 10) {
@@ -762,7 +813,9 @@ struct InfoSheet: View {
                                 var settings = sessions.settings
                                 if let age { settings.age = age }
                                 if let skin { settings.skin = skin }
-                                sessions.updateSettings(settings)
+                                if settings != sessions.settings {
+                                    sessions.updateSettings(settings)
+                                }
                             }
                         }.font(.caption)
                         if let age = sessions.settings.age {
@@ -782,8 +835,16 @@ struct InfoSheet: View {
                         Link("Original project", destination: URL(string: "https://github.com/jackjackbits/sunday")!).font(.caption)
                     }
                 }.padding()
-            }.navigationTitle("How It Works").navigationBarTitleDisplayMode(.inline)
-                .navigationBarItems(trailing: Button("Done") { dismiss() }).preferredColorScheme(.dark)
+            }
+            .navigationTitle("How It Works")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .preferredColorScheme(.dark)
+            .onAppear { health.refreshAuthorizationStatus() }
         }.presentationBackground(Color(UIColor.systemBackground).opacity(0.99))
     }
 }
@@ -792,25 +853,38 @@ struct SessionHistoryView: View {
     @EnvironmentObject private var sessions: VitaminDCalculator
     @EnvironmentObject private var health: HealthManager
     @State private var deleteID: UUID?
+
+    private func durationLabel(for session: ExposureSession) -> String {
+        let end = session.end ?? session.start
+        let seconds = max(0, end.timeIntervalSince(session.start))
+        let minutes = Int(seconds / 60)
+        return minutes == 0 ? "<1 min" : "\(minutes) min"
+    }
+
     var body: some View {
         List {
             if let status = health.exportStatus { Text(status).font(.caption).foregroundStyle(.secondary) }
             if sessions.completed.isEmpty { ContentUnavailableView("No saved sessions", systemImage: "sun.horizon", description: Text("Completed sessions will appear here.")) }
             ForEach(sessions.completed) { session in
+                let iu = sessions.completedTotals[session.id]?.iu ?? 0
                 VStack(alignment: .leading, spacing: 6) {
                     Text(session.start.formatted(date: .abbreviated, time: .shortened)).font(.headline)
-                    let end = session.end ?? session.start
-                    Text("\(Int(end.timeIntervalSince(session.start) / 60)) min · \(session.totals(until: end).iu, specifier: "%.0f") IU estimated").foregroundStyle(.secondary)
+                    Text("\(durationLabel(for: session)) · \(iu, specifier: "%.0f") IU estimated").foregroundStyle(.secondary)
                     if health.exportEnabled {
                         Button("Export estimate to Health") { health.export(session) }.font(.caption)
+                    }
+                    if let feedback = health.sessionExportFeedback[session.id] {
+                        Text(feedback).font(.caption2).foregroundStyle(.secondary)
                     }
                 }.swipeActions {
                     Button("Delete", role: .destructive) { deleteID = session.id }
                 }
             }
-        }.navigationTitle("Session history")
-            .confirmationDialog("Delete this saved session?", isPresented: Binding(get: { deleteID != nil }, set: { if !$0 { deleteID = nil } })) {
-                Button("Delete session", role: .destructive) { if let id = deleteID { sessions.deleteSession(id: id) }; deleteID = nil }
-            }
+        }
+        .navigationTitle("Session history")
+        .onAppear { health.refreshAuthorizationStatus() }
+        .confirmationDialog("Delete this saved session?", isPresented: Binding(get: { deleteID != nil }, set: { if !$0 { deleteID = nil } })) {
+            Button("Delete session", role: .destructive) { if let id = deleteID { sessions.deleteSession(id: id) }; deleteID = nil }
+        }
     }
 }

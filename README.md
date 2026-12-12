@@ -25,11 +25,11 @@ The Swift package runs deterministic exposure/persistence regression tests on ma
 ## What changed
 
 - Persistent sessions survive suspension, termination, and midnight; completed history is independent of Health permissions. Incremental in-memory calculations preserve the original estimates while avoiding repeated processing of elapsed exposure.
-- Live Activity elapsed timer and End link; no notification permission is required.
+- Live Activity elapsed timer and End link; optional notification permission enables a best-effort forecast-based exposure warning without blocking tracking.
 - Corrected end times recalculate the interval. UV forecast gaps are excluded instead of filled with invented values.
 - Timestamped weather requests, bounded cache, explicit offline state, and no moon-service dependency. Fresh forecasts are reused across launches; automatic requests run about every five minutes during an active session or ten minutes while idle, with exponential failure backoff and connectivity recovery.
 - The original widget advances UV from forecast timelines every 15 minutes; network refreshes are throttled to roughly three hours, with retry throttling and explicit forecast age.
-- No synthesized vitamin D is written into Health's dietary intake category. Optional Health access reads age and skin type only.
+- Session history remains local and usable without Health access. Optional Health access can read available age and skin type, and with separate opt-in and write permission can export modeled sun-derived estimates to Health's dietary Vitamin D category with the mismatch disclosed and stable sync identifiers.
 - Original simple UI and time-of-day gradients retained, with Fry Day branding, a home screen that fits without scrolling, and accurate save/estimate wording.
 - Bundled icon/launch resources, privacy manifests, and privacy/support links.
 

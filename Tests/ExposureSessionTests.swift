@@ -19,6 +19,39 @@ final class ExposureSessionTests: XCTestCase {
         let date = value.exposureWarningDate(now: start)!
         XCTAssertEqual(date.timeIntervalSince(start), 425 * 60 / 5, accuracy: 1)
     }
+
+    func testCurrentRateBurnEstimateDoesNotIncludeOvernightForecast() throws {
+        let settings = ExposureSettings(skin: .type2)
+        let uv = 250.0 / 58
+        let value = ExposureSession(start: start, reminderDate: start, segments: [
+            ExposureSegment(start: start, settings: settings, forecast: [
+                UVSample(date: start, uv: uv),
+                UVSample(date: start.addingTimeInterval(1800), uv: 0),
+                UVSample(date: start.addingTimeInterval(3600), uv: 0)
+            ] + (2...15).map { UVSample(date: start.addingTimeInterval(Double($0) * 3600), uv: 0) } + [
+                UVSample(date: start.addingTimeInterval(16 * 3600), uv: 5),
+                UVSample(date: start.addingTimeInterval(17 * 3600), uv: 5)
+            ])
+        ])
+        let warning = try XCTUnwrap(value.exposureWarningDate(now: start))
+        XCTAssertGreaterThan(warning.timeIntervalSince(start), 15 * 3600)
+        XCTAssertEqual(try XCTUnwrap(settings.estimatedBurnDuration(uv: uv)), 58 * 60, accuracy: 0.001)
+    }
+
+    func testCurrentRateBurnEstimateInputs() throws {
+        for (skin, minutes) in zip(SkinType.allCases, [150.0, 250, 425, 600, 850, 1100]) {
+            let settings = ExposureSettings(skin: skin)
+            XCTAssertEqual(try XCTUnwrap(settings.estimatedBurnDuration(uv: 5)), minutes * 60 / 5, accuracy: 0.001)
+        }
+        var settings = ExposureSettings()
+        for uv in [0.0, -1, .nan, .infinity] {
+            XCTAssertNil(settings.estimatedBurnDuration(uv: uv))
+        }
+        let duration = settings.estimatedBurnDuration(uv: 5)
+        settings.sunscreen = .spf100
+        settings.clothing = .heavy
+        XCTAssertEqual(settings.estimatedBurnDuration(uv: 5), duration)
+    }
     func testWarningMovesEarlierWithRisingUVWithoutResettingDose() {
         var value = session()
         let change = start.addingTimeInterval(1800)
@@ -139,5 +172,83 @@ final class ExposureSessionTests: XCTestCase {
     func testInvalidUVDoesNotProduceInvalidAmounts() {
         XCTAssertEqual(ExposureSettings().hourlyIU(uv: .nan), 0)
         XCTAssertEqual(ExposureSettings().hourlyIU(uv: -5), 0)
+        XCTAssertEqual(ExposureSettings().medPerSecond(uv: .nan), 0)
+        XCTAssertEqual(ExposureSettings().medPerSecond(uv: .infinity), 0)
+        XCTAssertEqual(ExposureSettings().medPerSecond(uv: -5), 0)
+    }
+
+    func testExactSampleImmediatelyBeforeGapIsPreserved() {
+        let samples = [
+            UVSample(date: start, uv: 5),
+            UVSample(date: start.addingTimeInterval(3600), uv: 6),
+            UVSample(date: start.addingTimeInterval(10800), uv: 8)
+        ]
+        XCTAssertEqual(UVSample.value(at: start.addingTimeInterval(3600), in: samples), 6)
+        XCTAssertNil(UVSample.value(at: start.addingTimeInterval(3660), in: samples))
+        XCTAssertNil(UVSample.value(at: start.addingTimeInterval(7200), in: samples))
+        XCTAssertEqual(UVSample.value(at: start.addingTimeInterval(10800), in: samples), 8)
+
+        let value = ExposureSession(start: start, reminderDate: start, segments: [
+            ExposureSegment(start: start, settings: ExposureSettings(), forecast: samples)
+        ])
+        let hourTotals = value.totals(until: start.addingTimeInterval(3600))
+        XCTAssertEqual(hourTotals.coveredSeconds, 3600, accuracy: 0.001)
+    }
+
+    func testTrimmedSegmentsPreserveTotalsAndShrinkForecast() {
+        let fullForecast = (0...47).map {
+            UVSample(date: start.addingTimeInterval(Double($0) * 3600), uv: Double(($0 % 10) + 1))
+        }
+        let seg1Start = start.addingTimeInterval(15 * 60)
+        let seg2Start = start.addingTimeInterval(95 * 60)
+        let end = start.addingTimeInterval(150 * 60)
+        var session = ExposureSession(start: seg1Start, reminderDate: seg1Start, segments: [
+            ExposureSegment(start: seg1Start, settings: ExposureSettings(clothing: .light), forecast: fullForecast),
+            ExposureSegment(start: seg2Start, settings: ExposureSettings(clothing: .heavy), forecast: fullForecast)
+        ])
+        let before = session.totals(until: end)
+
+        var archive = SessionArchive(active: session)
+        archive.complete(at: end)
+        let completed = archive.completed[0]
+        let after = completed.totals(until: end)
+
+        XCTAssertEqual(after.iu, before.iu, accuracy: 0.000001)
+        XCTAssertEqual(after.med, before.med, accuracy: 0.000001)
+        XCTAssertEqual(after.coveredSeconds, before.coveredSeconds, accuracy: 0.000001)
+        XCTAssertLessThanOrEqual(completed.segments[0].forecast.count, 3)
+        XCTAssertLessThanOrEqual(completed.segments[1].forecast.count, 3)
+
+        // Also verify live closed-segment trimming keeps the active final segment intact.
+        session.trimClosedSegments()
+        XCTAssertLessThanOrEqual(session.segments[0].forecast.count, 3)
+        XCTAssertEqual(session.segments[1].forecast.count, 48)
+    }
+
+    func testWarningAnalyticalSolverMatchesRisingAndFallingRamps() throws {
+        // Rising ramp from UV 0 to 10 over 2 hours for Skin Type I (150 min at UV 1 = 9000 UV-seconds).
+        let rising = [
+            UVSample(date: start, uv: 0),
+            UVSample(date: start.addingTimeInterval(3600), uv: 5),
+            UVSample(date: start.addingTimeInterval(7200), uv: 10)
+        ]
+        let risingSession = ExposureSession(start: start, reminderDate: start, segments: [
+            ExposureSegment(start: start, settings: ExposureSettings(skin: .type1), forecast: rising)
+        ])
+        // Integral of (5/3600)*t from 0 to T is (5/7200)*T^2 = 9000 => T = sqrt(9000 * 7200 / 5) = 3600.
+        let risingDate = try XCTUnwrap(risingSession.exposureWarningDate(now: start))
+        XCTAssertEqual(risingDate.timeIntervalSince(start), 3600, accuracy: 0.01)
+        XCTAssertEqual(risingSession.totals(until: risingDate).med, 1.0, accuracy: 0.001)
+
+        // Falling ramp from UV 10 to 0 over 1 hour (18000 UV-seconds available; type I needs 9000).
+        let falling = [
+            UVSample(date: start, uv: 10),
+            UVSample(date: start.addingTimeInterval(3600), uv: 0)
+        ]
+        let fallingSession = ExposureSession(start: start, reminderDate: start, segments: [
+            ExposureSegment(start: start, settings: ExposureSettings(skin: .type1), forecast: falling)
+        ])
+        let fallingDate = try XCTUnwrap(fallingSession.exposureWarningDate(now: start))
+        XCTAssertEqual(fallingSession.totals(until: fallingDate).med, 1.0, accuracy: 0.001)
     }
 }

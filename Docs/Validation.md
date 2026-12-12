@@ -64,3 +64,21 @@ Validation: simulator build succeeded; iPhone 17 Pro visual check confirms all o
 ## Build 5 release verification — September 20, 2026
 
 Signed Release archive `/private/tmp/FryDay-1.0.0-5.xcarchive` and upload succeeded. Both targets are 1.0.0 (5); identifiers, App Group, privacy manifests, icon, and Health entitlement verified. App Store Connect processed the build and Fry Day Internal shows Testing with one owner tester. No public review submission was made.
+
+## Current-UV burn-limit correction — September 24, 2026
+
+Build 6 reused the exposure-warning forecast projection for the home card, allowing the displayed duration to include nighttime and extend into the next day. Restored the inherited current-UV threshold/rate calculation for the card, independent of the session notification date. The card is not a remaining-session countdown. Added explanation in How It Works and METHODOLOGY.md without changing card dimensions.
+
+All 39 Swift package tests passed, including an overnight regression where the current-rate duration is 58 minutes while the forecast warning is over 15 hours away, all six skin types, invalid UV, and unchanged duration with sunscreen/clothing. The unsigned iOS Simulator Debug build succeeded. No physical-device verification, signed archive, TestFlight upload, or App Review replacement has been performed for this correction.
+
+## Build 7 distribution — September 25, 2026
+
+Generated the project from project.yml with both targets at 1.0.0 (7). All 45 iOS simulator tests passed on iPhone 17 Pro / iOS 26.5. Signed Release archive `/private/tmp/FryDay-1.0.0-7.xcarchive` succeeded; archive identity, signatures, Health/App Group entitlements, icons, and privacy manifests were verified. The paired iPhone reports Fry Day 1.0.0 (7) installed. Launch was blocked by the locked phone, so this does not establish functional device testing. App Store Connect accepted the upload; build ID `5b9612f5-9af3-454f-b92b-9c1fdea14ba7` initially showed Processing.
+
+TestFlight 1.0.0 (7) completed processing September 25, 2026. The burn-limit correction testing notes are saved, and Fry Day Internal shows Testing with one owner tester. Build ID: `5b9612f5-9af3-454f-b92b-9c1fdea14ba7`. No App Review reply or replacement submission was made.
+
+## Screenshot discrepancy investigation — September 25, 2026
+
+The supplied comparison shows Sun Day set to Fair (type II) and Fry Day set to Light (type III). Both implementations use 250/UV minutes for Fair and 425/UV minutes for Light: a 70% difference at identical raw UV. Displayed UV is rounded to one decimal. Representative raw inputs 0.4353 (Fair) and 0.4275 (Light) reproduce the displayed 9h 34m and 16h 34m, respectively. These raw values are fixtures consistent with the screenshots, not measurements recovered from either device. With raw UV fixed at 0.4275, switching Fry Day to Fair yields 9h 44m.
+
+Added an iOS coordinator regression verifying both formatted outputs, immediate recalculation on skin change, persistence, and reload. All three coordinator tests passed. No new calculation change or upload was made for this investigation. Matching the inherited formula verifies arithmetic consistency, not clinical accuracy of its thresholds. The earlier forecast/card correction addressed a real, separate problem; the screenshot discrepancy alone does not establish that it failed.
