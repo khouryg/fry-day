@@ -64,11 +64,13 @@ Notifications are optional and schedule a local, best-effort exposure warning du
 
 Build 1.0.0 (8) fixes the current-UV burn-limit calculation, updates the launch screen to FRY DAY, improves Lock Screen Live Activity readability in Light Mode and Dynamic Island compact timer layout, resolves sheet/notification/cache edge cases, and restores HealthKit unit tests.
 
-## Screenshot status — action required before submission
+## Screenshot status — ready for Build 8 upload
 
-- `Docs/AppStoreScreenshots/01-home.png` was captured from build 3 (missing the `EST. BURN LIMIT` column present in builds 6–8).
-- `Docs/AppStoreScreenshots/ipad-13-home.jpg` was captured from build 6 (showing the superseded `17h 18m` overnight burn-limit bug and mismatched timezone sunrise/sunset).
-- Re-capture raw home, Live Activity (including Light Mode), and history screenshots from build 8 before finalizing the App Store version screenshots, then run `swift Docs/AppStoreScreenshots/render.swift /Users/gk/Documents/ChatGPT/Fry\ Day/Docs/AppStoreScreenshots`.
+- `Docs/AppStoreScreenshots/01-home.png` (`1284 × 2778`, opaque RGB PNG): Re-captured from Build 8 on iPhone 17 Pro (iOS 26.5, San Diego) showing `EST. BURN LIMIT`, `MAX UVI`, `SUNRISE`, `SUNSET`, cloud cover, and location.
+- `Docs/AppStoreScreenshots/02-live-activity.png` (`1284 × 2778`, opaque RGB PNG): Lock Screen Live Activity timer and `End` button.
+- `Docs/AppStoreScreenshots/03-history.png` (`1284 × 2778`, opaque RGB PNG): Local session history with optional Apple Health export callout.
+- `Docs/AppStoreScreenshots/ipad-13-home.jpg` (`2064 × 2752`, opaque RGB JPEG): Re-captured from Build 8 on iPad Pro 13-inch (M5, San Diego), replacing the superseded Build 6 Sydney capture.
+- Upload the three iPhone PNGs (`01-home.png`, `02-live-activity.png`, `03-history.png`) and `ipad-13-home.jpg` in App Store Connect before submitting Build `1.0.0 (8)`. (`preview.png` is a contact sheet for review only.)
 
 ## Export compliance
 

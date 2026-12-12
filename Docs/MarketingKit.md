@@ -109,9 +109,9 @@ Please test on a real iPhone during daylight (UV > 0): start a session, check th
 
 ---
 
-## 4. App Store Screenshot Plan (Needs Refresh for Build 8)
+## 4. App Store Screenshot Assets (Rendered & Verified for Build 8)
 
-> **Important:** Current `Docs/AppStoreScreenshots/01-home.png` is from Build 3 (missing `EST. BURN LIMIT`), and `ipad-13-home.jpg` is from Build 6 (showing the superseded `17h 18m` overnight burn-limit bug). Re-capture raw screens from Build 8 before publishing so screenshots match the submitted app accurately under Guideline 2.3.3.
+> **Ready to upload:** `Docs/AppStoreScreenshots/01-home.png`, `02-live-activity.png`, `03-history.png` (`1284 × 2778`, opaque RGB PNG), and `ipad-13-home.jpg` (`2064 × 2752`, opaque RGB JPEG) have been refreshed from Build 8 (San Diego, bright daylight gradient, accurate `EST. BURN LIMIT`, clean `09:41` status bar) and verified via `sips` (`hasAlpha: no`) and visual inspection. Review the contact sheet at `Docs/AppStoreScreenshots/preview.png` (do not upload `preview.png`).
 
 ### Recommended 5-Screenshot Sequence (6.9" / 6.5" iPhone)
 | # | Screen to Capture (Build 8) | Headline | Subheadline |
